@@ -7,6 +7,7 @@
   --ok:#10b981; --warn:#f59e0b; --danger:#ef4444;
   --code-bg:#f2f3f9; --code-fg:#2c3142;
   --mark:#ffe58a;
+  --tok-c:#6b7280; --tok-s:#047857; --tok-n:#b45309; --tok-k:#6d28d9; --tok-t:#be123c;
   --sh-1:0 1px 2px rgba(20,24,38,.05);
   --sh-2:0 4px 16px rgba(20,24,38,.07);
   --sh-3:0 16px 48px rgba(20,24,38,.14);
@@ -23,6 +24,7 @@ html[data-theme="dark"]{
   --brand:#7c7cf0; --brand-fg:#0f1117; --brand-soft:#22243a;
   --code-bg:#12141c; --code-fg:#cfd5e6;
   --mark:#6b5a1e;
+  --tok-c:#8b93a7; --tok-s:#6ee7b7; --tok-n:#fbbf24; --tok-k:#c4b5fd; --tok-t:#fda4af;
   --sh-1:0 1px 2px rgba(0,0,0,.4);
   --sh-2:0 4px 16px rgba(0,0,0,.45);
   --sh-3:0 16px 48px rgba(0,0,0,.6);
@@ -389,8 +391,14 @@ textarea.code-inp{font-family:var(--mono);font-size:12.8px;direction:ltr;text-al
 .rich-editor a.ref-link{color:var(--brand);font-weight:700;text-decoration:none;border-bottom:1.5px dashed color-mix(in srgb,var(--brand) 55%,transparent);padding-bottom:1px}
 .rich-editor a.ref-link::before{content:"🔗";font-size:11px;margin-inline-end:3px;opacity:.7}
 .rich-editor .code-block{margin:10px 0;border-radius:var(--r-m)}
-.rich-editor .code-block .lang-tag{outline:none;cursor:text;text-transform:lowercase}
-.rich-editor .code-block .lang-tag:focus{background:var(--line);border-radius:4px;padding:0 4px}
+.rich-editor .code-block .lang-tag{
+  font-family:var(--mono);font-size:12px;min-height:32px;padding:0 8px;border:1px solid var(--line-2);border-radius:8px;
+  background:var(--bg);color:var(--fg);cursor:pointer;direction:ltr
+}
+.rich-editor .code-block-h span{flex:1}
+.rich-editor .code-block-h{flex-wrap:wrap;gap:4px}
+.rich-editor .code-block .block-del{margin-inline-start:0}
+.code-indent{min-width:36px;min-height:32px;font-size:15px}
 .rich-editor .code-block pre code{outline:none;cursor:text;display:block}
 .rich-editor .mermaid-figure{margin:10px 0}
 .rich-editor .mermaid-src{outline:none;cursor:text;min-height:40px}
@@ -410,6 +418,18 @@ textarea.code-inp{font-family:var(--mono);font-size:12.8px;direction:ltr;text-al
 .re.full .canvas-svg-editable{height:60vh;max-height:none}
 .re.full .link-picker{top:auto;bottom:12px;inset-inline:12px}
 .re-full-btn{margin-inline-start:auto}
+
+/* تلوين الكود (highlight.util.ts) — spans في العرض، وCSS Highlight أثناء التحرير */
+.tok-c{color:var(--tok-c);font-style:italic}
+.tok-s{color:var(--tok-s)}
+.tok-n{color:var(--tok-n)}
+.tok-k{color:var(--tok-k);font-weight:700}
+.tok-t{color:var(--tok-t)}
+::highlight(tok-c){color:var(--tok-c)}
+::highlight(tok-s){color:var(--tok-s)}
+::highlight(tok-n){color:var(--tok-n)}
+::highlight(tok-k){color:var(--tok-k)}
+::highlight(tok-t){color:var(--tok-t)}
 
 /* لوحة اختيار الأسهم (SPEC-003 REQ-4) */
 .arrow-picker{position:relative}

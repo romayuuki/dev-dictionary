@@ -5,6 +5,7 @@
 
 import { parseCanvasModel, renderCanvasSvg } from './canvas-block.util';
 import { editableText } from './editable.util';
+import { highlightHtml } from './highlight.util';
 
 export const escapeHtml = (s: unknown): string =>
   String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -270,7 +271,7 @@ function renderCodeBlock(lang: string, rawCode: string): string {
   return '<div class="code-block" data-lang="' + escapeHtml(label) + '">' +
     '<div class="code-block-h"><span>' + escapeHtml(label) + '</span>' +
     '<button type="button" class="code-copy" data-copy-code="' + escapeHtml(code) + '">نسخ</button></div>' +
-    '<pre><code>' + escapeHtml(code) + '</code></pre></div>';
+    '<pre><code>' + highlightHtml(code, label) + '</code></pre></div>';
 }
 
 /** رمز نائب داخلي لا يتعارض مع محتوى حقيقي — يحمي كتل الكود من تقسيم الفقرات والتنسيق الداخلي */
@@ -400,7 +401,9 @@ export function htmlToMarkup(root: HTMLElement): string {
     const tag = el.tagName;
 
     if (tag === 'DIV' && el.classList.contains('code-block')) {
-      const lang = (el.querySelector('.lang-tag')?.textContent || el.getAttribute('data-lang') || '')
+      const tagEl = el.querySelector('.lang-tag');
+      const picked = tagEl instanceof HTMLSelectElement ? tagEl.value : tagEl?.textContent;
+      const lang = (picked || el.getAttribute('data-lang') || '')
         .replace(/[^\w+#.-]/g, '');
       const codeEl = el.querySelector('code');
       return '```' + lang + '\n' + (codeEl ? editableText(codeEl) : '') + '\n```';

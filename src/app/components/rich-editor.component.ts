@@ -12,6 +12,8 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DictionaryStore } from '../core/dictionary.store';
+import { clearCodePaint, indent, paintCode } from '../core/code-editing.util';
+import { CODE_LANGS } from '../core/highlight.util';
 import { setPlainEditable } from '../core/editable.util';
 import { sanitizeHtml } from '../core/sanitize.util';
 import { ARROW_CHARS, TEXT_SIZE_TOKENS, escapeHtml, formatDefinition, htmlToMarkup } from '../core/text.util';
@@ -121,7 +123,8 @@ import {
 
     <div #editorEl class="rich-editor inp" contenteditable="true" spellcheck="false"
          (paste)="onPaste($event)" (keydown)="onKeydown($event)" (click)="onEditorClick($event)"
-         (mousedown)="onEditorMousedown($event)"></div>
+         (mousedown)="onEditorMousedown($event)"
+         (input)="schedulePaint()" (change)="schedulePaint()"></div>
     </div>
   `,
 })
@@ -171,6 +174,8 @@ export class RichEditorComponent {
       document.removeEventListener('selectionchange', this.onSelectionChange);
       document.removeEventListener('keydown', this.onEscape, true);
       this.disposeCanvases();
+      cancelAnimationFrame(this.paintFrame);
+      clearCodePaint();
     });
   }
 
@@ -202,10 +207,7 @@ export class RichEditorComponent {
       const lang = el.getAttribute('data-lang') || 'text';
       const codeText = el.querySelector('code')?.textContent ?? '';
       el.contentEditable = 'false';
-      el.innerHTML =
-        '<div class="code-block-h"><span class="lang-tag" contenteditable="true">' + escapeHtml(lang) + '</span></div>' +
-        '<pre><code>' + escapeHtml(codeText) + '</code></pre>';
-      setPlainEditable(el.querySelector('code')!);
+      this.fillCodeBlock(el, lang, codeText);
     });
     (Array.from(container.querySelectorAll('.mermaid-figure')) as HTMLElement[]).forEach((el) => {
       const codeText = el.querySelector('.mermaid-src')?.textContent ?? el.getAttribute('data-mermaid') ?? '';
@@ -218,8 +220,51 @@ export class RichEditorComponent {
       const json = el.getAttribute('data-canvas') ?? '';
       this.mountCanvas(el, parseCanvasModel(json) ?? emptyCanvasModel());
     });
-    container.querySelectorAll<HTMLElement>('.code-block-h').forEach((h) => h.appendChild(this.deleteButton()));
     container.querySelectorAll<HTMLElement>('.mermaid-figure').forEach((el) => this.addMermaidHeader(el));
+    this.schedulePaint();
+  }
+
+  // ---------- محتوى كتلة الكود: اللغة + المسافة البادئة + التلوين ----------
+
+  private fillCodeBlock(block: HTMLElement, lang: string, code: string): void {
+    block.innerHTML = '<div class="code-block-h"></div><pre><code>' + escapeHtml(code) + '</code></pre>';
+    setPlainEditable(block.querySelector('code')!);
+
+    const select = document.createElement('select');
+    select.className = 'lang-tag';
+    select.setAttribute('aria-label', 'لغة الكود');
+    // لغة محفوظة من قبل وليست في القائمة تبقى كما هي
+    for (const value of CODE_LANGS.includes(lang) ? CODE_LANGS : [lang, ...CODE_LANGS]) {
+      select.add(new Option(value, value, value === lang, value === lang));
+    }
+
+    const spacer = document.createElement('span');
+    block.querySelector('.code-block-h')!.append(
+      select,
+      spacer,
+      this.indentButton(false),
+      this.indentButton(true),
+      this.deleteButton(),
+    );
+  }
+
+  /** للموبايل: لا يوجد زر Tab في لوحة المفاتيح */
+  private indentButton(outdent: boolean): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn sm ghost code-indent';
+    btn.dataset['outdent'] = outdent ? '1' : '';
+    btn.textContent = outdent ? '⇤' : '⇥';
+    btn.title = outdent ? 'تقليل المسافة (Shift+Tab)' : 'زيادة المسافة (Tab)';
+    btn.setAttribute('aria-label', btn.title);
+    return btn;
+  }
+
+  private paintFrame = 0;
+
+  protected schedulePaint(): void {
+    cancelAnimationFrame(this.paintFrame);
+    this.paintFrame = requestAnimationFrame(() => paintCode(this.editorEl().nativeElement));
   }
 
   // ---------- حذف كتلة (كود / مخطط / لوحة) ----------
@@ -243,11 +288,17 @@ export class RichEditorComponent {
   }
 
   protected onEditorMousedown(e: MouseEvent): void {
-    if ((e.target as HTMLElement).closest('.block-del')) e.preventDefault();
+    if ((e.target as HTMLElement).closest('.block-del, .code-indent')) e.preventDefault();
   }
 
   /** ضغطتان: الأولى تطلب التأكيد والثانية تحذف — لا حذف بالخطأ */
   protected onEditorClick(e: MouseEvent): void {
+    const step = (e.target as HTMLElement).closest<HTMLButtonElement>('.code-indent');
+    if (step) {
+      const code = step.closest('.code-block')?.querySelector('code');
+      if (code) indent(code, !!step.dataset['outdent']);
+      return;
+    }
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.block-del');
     if (!btn) return;
     if (!btn.classList.contains('danger')) {
@@ -260,6 +311,7 @@ export class RichEditorComponent {
       return;
     }
     btn.closest('.code-block, .mermaid-figure, .canvas-figure')?.remove();
+    this.schedulePaint();
     const el = this.editorEl().nativeElement;
     if (!el.firstElementChild) el.insertAdjacentHTML('beforeend', '<p><br></p>');
   }
@@ -463,11 +515,7 @@ export class RichEditorComponent {
     const wrapper = document.createElement('div');
     wrapper.className = 'code-block';
     wrapper.contentEditable = 'false';
-    wrapper.innerHTML =
-      '<div class="code-block-h"><span class="lang-tag" contenteditable="true">js</span></div>' +
-      '<pre><code>// اكتب الكود هنا</code></pre>';
-    setPlainEditable(wrapper.querySelector('code')!);
-    wrapper.querySelector('.code-block-h')!.appendChild(this.deleteButton());
+    this.fillCodeBlock(wrapper, 'js', '// اكتب الكود هنا');
 
     range.deleteContents();
     range.insertNode(wrapper);
@@ -482,6 +530,7 @@ export class RichEditorComponent {
       this.applyRange(sel);
       (codeEl as HTMLElement).focus();
     }
+    this.schedulePaint();
   }
 
   // ---------- مخطط Mermaid ----------
@@ -588,8 +637,20 @@ export class RichEditorComponent {
   }
 
   protected onKeydown(e: KeyboardEvent): void {
-    // اسم اللغة سطر واحد
-    if (e.key === 'Enter' && (e.target as HTMLElement).classList?.contains('lang-tag')) e.preventDefault();
+    // Tab داخل الكود والمخطط مسافة بادئة بدل الانتقال لعنصر آخر
+    const field = (e.target as HTMLElement).closest?.<HTMLElement>('.code-block code, .mermaid-src');
+    if (field && e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (indent(field, e.shiftKey)) e.preventDefault();
+      return;
+    }
+    if (field) {
+      // Ctrl+A يحدد الكود وحده — وإلا يحدد المحرر كله فيُمسح مع أول حرف
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA') {
+        e.preventDefault();
+        window.getSelection()?.selectAllChildren(field);
+      }
+      return; // لا عريض/مائل داخل الكود
+    }
     if (!(e.ctrlKey || e.metaKey)) return;
     if (e.key.toLowerCase() === 'b') {
       e.preventDefault();

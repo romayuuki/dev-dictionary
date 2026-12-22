@@ -17,6 +17,7 @@ import { DictionaryStore, MoveDir } from '../core/dictionary.store';
 import { ToastService } from '../core/toast.service';
 import { DragService } from '../core/drag.service';
 import { DiagramService } from '../core/diagram.service';
+import { highlightHtml } from '../core/highlight.util';
 import { formatDefinition } from '../core/text.util';
 
 /** عقدة قابلة للطي تعرض نفسها وأبناءها بشكل تعاودي بأي عمق */
@@ -117,7 +118,7 @@ import { formatDefinition } from '../core/text.util';
                   نسخ
                 </button>
               </div>
-              <pre><code>{{ ex.code }}</code></pre>
+              <pre><code [innerHTML]="highlight(ex.code, ex.lang)"></code></pre>
             </div>
           }
 
@@ -205,6 +206,8 @@ export class DictNodeComponent {
   protected kind(): NodeKind {
     return nodeKind(this.node());
   }
+
+  protected readonly highlight = highlightHtml;
 
   /** SPEC-002 REQ-2.3 — عنوان يشبه رمزاً برمجياً (`<meta>`, `ref()`, `v-model.lazy`) يُعرض بخط أحادي المسافة */
   protected isCodeTitle(): boolean {

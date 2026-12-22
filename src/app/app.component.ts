@@ -2,9 +2,11 @@ import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from
 import { CommonModule } from '@angular/common';
 import { DictionaryStore } from './core/dictionary.store';
 import { ToastService } from './core/toast.service';
+import { InstallService } from './core/install.service';
 import { SearchBarComponent } from './components/search-bar.component';
 import { DictNodeComponent } from './components/dict-node.component';
 import { EditorRequest, NodeEditorComponent } from './components/node-editor.component';
+import { InstallDialogComponent } from './components/install-dialog.component';
 import { TransferDialogComponent, TransferMode } from './components/transfer-dialog.component';
 
 @Component({
@@ -16,6 +18,7 @@ import { TransferDialogComponent, TransferMode } from './components/transfer-dia
     DictNodeComponent,
     NodeEditorComponent,
     TransferDialogComponent,
+    InstallDialogComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -28,6 +31,17 @@ import { TransferDialogComponent, TransferMode } from './components/transfer-dia
       <app-search-bar />
 
       <div class="hdr-actions">
+        @if (install.available()) {
+          <button class="icon-btn install" title="تثبيت القاموس كبرنامج على جهازك"
+                  aria-label="تثبيت القاموس كبرنامج على جهازك" (click)="installApp()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="13" rx="2" />
+              <path d="M8 21h8M12 7v6" /><path d="m9 10.5 3 3 3-3" />
+            </svg>
+            <span>تثبيت</span>
+          </button>
+        }
         <button class="icon-btn" title="استيراد ملف Word أو JSON" (click)="transfer.set('import')">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -51,6 +65,19 @@ import { TransferDialogComponent, TransferMode } from './components/transfer-dia
         </button>
       </div>
     </header>
+
+    @if (!store.online() || store.syncFailed()) {
+      <div class="sync-bar" role="status">
+        @if (!store.online()) {
+          <span>أنت بدون إنترنت. تعديلاتك تُحفظ على هذا الجهاز وتُرفع عند عودة الاتصال.</span>
+        } @else {
+          <span>تعديلاتك محفوظة على هذا الجهاز ولم تُرفع بعد.</span>
+          <button [disabled]="store.syncing()" (click)="store.retrySync()">
+            {{ store.syncing() ? 'جارٍ الرفع…' : 'إعادة المحاولة' }}
+          </button>
+        }
+      </div>
+    }
 
     <div class="shell">
       <aside>
@@ -156,6 +183,10 @@ import { TransferDialogComponent, TransferMode } from './components/transfer-dia
       <app-transfer-dialog [mode]="mode" (close)="transfer.set(null)" />
     }
 
+    @if (installHelp()) {
+      <app-install-dialog (close)="installHelp.set(false)" />
+    }
+
     @if (pendingDelete(); as id) {
       <div class="overlay open" (click)="cancelDelete($event)">
         <div class="modal">
@@ -190,10 +221,17 @@ import { TransferDialogComponent, TransferMode } from './components/transfer-dia
 export class AppComponent {
   protected readonly store = inject(DictionaryStore);
   protected readonly toast = inject(ToastService);
+  protected readonly install = inject(InstallService);
 
   protected readonly editor = signal<EditorRequest | null>(null);
   protected readonly transfer = signal<TransferMode | null>(null);
   protected readonly pendingDelete = signal<string | null>(null);
+  protected readonly installHelp = signal(false);
+
+  /** نافذة المتصفح الأصلية إن كانت متاحة، وإلا خطوات التثبيت اليدوي */
+  protected async installApp(): Promise<void> {
+    if (!(await this.install.prompt())) this.installHelp.set(true);
+  }
 
   protected openEditor(req: EditorRequest): void {
     this.editor.set(req);
@@ -293,6 +331,7 @@ export class AppComponent {
   protected onEscape(): void {
     this.editor.set(null);
     this.transfer.set(null);
+    this.installHelp.set(false);
     this.pendingDelete.set(null);
   }
 }

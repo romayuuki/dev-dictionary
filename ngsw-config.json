@@ -26,17 +26,5 @@
         ]
       }
     }
-  ],
-  "dataGroups": [
-    {
-      "name": "supabase-api",
-      "urls": ["https://ymbijtwxnfxqeyjlvwxe.supabase.co/**"],
-      "cacheConfig": {
-        "strategy": "freshness",
-        "maxSize": 50,
-        "maxAge": "1h",
-        "timeout": "5s"
-      }
-    }
   ]
 }

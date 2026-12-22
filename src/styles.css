@@ -85,6 +85,22 @@ kbd{
 }
 .hdr-actions{display:flex;align-items:center;gap:2px;flex:none}
 
+/* زر التثبيت — يظهر فقط ما دام القاموس مفتوحاً داخل المتصفح */
+.icon-btn.install{width:auto;display:flex;align-items:center;gap:6px;padding:0 10px;color:var(--brand);font-size:13px;font-weight:700}
+
+/* شريط حالة المزامنة — يظهر عند انقطاع الإنترنت أو تعذّر الرفع */
+.sync-bar{
+  display:flex;align-items:center;justify-content:center;gap:4px 12px;flex-wrap:wrap;
+  padding:7px var(--s4);font-size:13px;font-weight:600;line-height:1.6;text-align:center;color:var(--fg);
+  background:color-mix(in srgb,var(--warn) 18%,var(--bg-2));
+  border-bottom:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));
+}
+.sync-bar button{min-height:32px;padding:0 12px;border-radius:9px;font-weight:700;border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line-2))}
+.sync-bar button:disabled{opacity:.6;cursor:default}
+
+.steps{margin:0;padding-inline-start:20px}
+.steps li{margin-bottom:8px}
+
 /* ========== SEARCH RESULTS ========== */
 .results{
   position:absolute; inset-inline:0; top:calc(100% + 8px);
@@ -501,6 +517,9 @@ textarea.code-inp{font-family:var(--mono);font-size:12.8px;direction:ltr;text-al
   header{padding:0 var(--s3);gap:var(--s2)}
   .brand small,.brand span.t{display:none}
   kbd{display:none}
+  .icon-btn.install{width:34px;padding:0;justify-content:center}
+  .icon-btn.install span{display:none}
+  .sync-bar button{min-height:44px}
   .cat-head h1{font-size:21px}
   .kids{margin-inline-start:6px;padding-inline-start:8px}
   .row-acts{flex-wrap:wrap;justify-content:flex-end;gap:4px 1px;opacity:1}
@@ -513,7 +532,7 @@ textarea.code-inp{font-family:var(--mono);font-size:12.8px;direction:ltr;text-al
   .node-meta{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-end}
 }
 @media print{
-  header,aside,.toolbar,.row-acts,.add-here{display:none!important}
+  header,aside,.sync-bar,.toolbar,.row-acts,.add-here{display:none!important}
   .node-body{display:block!important}
 }
 

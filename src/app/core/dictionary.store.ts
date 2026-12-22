@@ -9,13 +9,26 @@ import {
   emptyNode,
   uid,
 } from '../models/dict.model';
-import { SupabaseService } from './supabase.service';
+import { RemoteSnapshot, SupabaseService } from './supabase.service';
+import { canonical, mergeForSync } from './sync-merge.util';
+import { ToastService } from './toast.service';
 // migrateToLatest تُشغّل سلسلة الترحيلات كاملة (v4→v5→v6) — لا تستدعِ ترحيلاً مفرداً
 import { migrateToLatest } from './migrations/migrate-v4-to-v5.mjs';
 import { planMerge, dedupeTree, mergeKey, MergeReport } from './merge.service';
 
 const LS_DATA = 'dev-dictionary-v1';
 const LS_UI = 'dev-dictionary-ui-v1';
+/**
+ * آخر نسخة متفق عليها مع السيرفر — وجودها يعني أن في هذا الجهاز تعديلات لم تُرفع بعد.
+ * تبقى بعد إغلاق البرنامج، فتُستكمل المزامنة عند الفتح التالي.
+ */
+const LS_SYNC_BASE = 'dev-dictionary-v1-sync-base';
+/** إعادة محاولة الرفع بعد فشل: تبدأ قصيرة ثم تتباعد */
+const RETRY_MIN_MS = 15_000;
+const RETRY_MAX_MS = 5 * 60_000;
+/** حدّ لتكرار الدمج في المزامنة الواحدة لو ظلّ جهاز آخر يكتب في نفس اللحظة */
+const MAX_SYNC_ROUNDS = 5;
+
 /** نسخة قبل آخر دمج/تنظيف — تسمح بالتراجع خلال مهلة قصيرة (SPEC-003 §3.5) */
 const LS_UNDO_IMPORT = 'dev-dictionary-v1-undo-import';
 /** مهلة صلاحية التراجع بالمللي ثانية — بعدها يُتجاهل أي snapshot متبقٍّ */
@@ -67,19 +80,39 @@ export class DictionaryStore {
     return cats.find((c) => c.id === this._ui().catId) ?? cats[0];
   });
 
-  /** يمنع صدى الحفظ عند استقبال تحديث من جهاز/نافذة أخرى عبر Realtime */
-  private applyingRemoteUpdate = false;
+  private readonly toast = inject(ToastService);
+
+  /** هل الجهاز متصل بالإنترنت؟ */
+  readonly online = signal(navigator.onLine);
+  /** فشل آخر رفع وما زالت هناك تعديلات محفوظة على هذا الجهاز فقط */
+  readonly syncFailed = signal(false);
+  readonly syncing = signal(false);
+
+  /** تعديلات محلية لم تصل السيرفر بعد */
+  private pending = false;
+  /** آخر نسخة متفق عليها مع السيرفر (نص JSON لأن الشجرة الحية تُعدَّل في مكانها) */
+  private syncBase = '';
+  /** آخر نسخة سيرفر قرأناها أو كتبناها. undefined = يجب القراءة قبل الكتابة.
+   *  لا تشارك كائناتها مع _data، وإلا بدا كل تعديل محلي كأنه موجود على السيرفر */
+  private remote: RemoteSnapshot | null | undefined;
+  /** يزيد مع كل تغيير محلي — يكشف تعديلاً حدث أثناء انتظار الشبكة */
+  private revision = 0;
+  private syncAgain = false;
+  /** وصل خبر بتغيير على السيرفر → الجولة التالية تبدأ بالقراءة */
+  private readAgain = false;
+  /** أوقات آخر حفظ من هذه النافذة — لتجاهل صداها القادم عبر Realtime */
+  private readonly ownStamps = new Set<number>();
+  private retryDelay = RETRY_MIN_MS;
+  private retryTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
     this._open.set(new Set(this._ui().open));
     this.applyTheme();
+    this.restoreSyncState();
+    this.watchConnection();
     // عند غياب بيانات محلية: احمّل البذرة من assets قبل محاولة Supabase
-    if (!localStorage.getItem(LS_DATA)) {
-      void this.seedFromAssets().then(() => this.syncFromSupabase()).then(() => this.subscribeToRealtime());
-    } else {
-      // حاول التحديث من Supabase بشكل غير متزامن، ثم اشترك في التغييرات اللحظية
-      this.syncFromSupabase().then(() => this.subscribeToRealtime());
-    }
+    const ready = localStorage.getItem(LS_DATA) ? Promise.resolve() : this.seedFromAssets();
+    void ready.then(() => this.sync()).then(() => this.subscribeToRealtime());
   }
 
   /**
@@ -92,10 +125,12 @@ export class DictionaryStore {
       const raw = await firstValueFrom(
         this.http.get<DictData>('/assets/data-seed.json'),
       );
-      if (!raw?.categories?.length) return;
+      // كتب المستخدم شيئاً قبل وصول البذرة → لا نستبدله
+      if (!raw?.categories?.length || this.pending) return;
       const seeded = (raw.version ?? 0) >= DATA_VERSION ? raw : migrateToLatest(raw);
       this._data.set(seeded);
-      localStorage.setItem(LS_DATA, JSON.stringify(seeded));
+      this.syncBase = JSON.stringify(seeded);
+      localStorage.setItem(LS_DATA, this.syncBase);
     } catch {
       /* لا ملف seed — يبدأ فارغاً، المستخدم يُضيف محتوى يدوياً */
     }
@@ -103,20 +138,232 @@ export class DictionaryStore {
 
   /** يبقي اللوكل ونسخة الموقع المنشور متزامنين لحظياً في كلا الاتجاهين */
   private subscribeToRealtime(): void {
-    this.supabase.subscribeToChanges((remoteData) => {
-      if (!remoteData || !Array.isArray(remoteData.categories)) return;
-      const next = (remoteData.version ?? 0) < DATA_VERSION ? migrateToLatest(remoteData) : remoteData;
-      if (JSON.stringify(next) === JSON.stringify(this._data())) return;
-
-      this.applyingRemoteUpdate = true;
-      this._data.set(next);
-      try {
-        localStorage.setItem(LS_DATA, JSON.stringify(next));
-      } catch {
-        /* تجاهل — التحديث اللحظي أهم من نجاح الكاش المحلي */
+    this.supabase.subscribeToChanges((snapshot) => {
+      if (!Array.isArray(snapshot.data?.categories)) return;
+      if (snapshot.stamp && this.ownStamps.has(Date.parse(snapshot.stamp))) return;
+      // عندنا تعديلات لم تُرفع أو رفع جارٍ → لا نستبدلها، بل نقرأ ونُدمج
+      if (this.pending || this.syncing()) {
+        this.requestFreshSync();
+        return;
       }
-      this.applyingRemoteUpdate = false;
+      this.applyRemote(snapshot);
+      if (this.pending) void this.sync();
     });
+  }
+
+  // ---------- المزامنة ----------
+
+  private restoreSyncState(): void {
+    // بلا بيانات محلية سليمة لا معنى للتعديل المعلّق: لو قورن الأساس بشجرة فارغة
+    // لبدا أن المستخدم حذف كل شيء، ولوصل ذلك الحذف إلى السيرفر
+    if (!this.hasLocalData()) localStorage.removeItem(LS_SYNC_BASE);
+    const base = localStorage.getItem(LS_SYNC_BASE);
+    this.pending = base !== null;
+    this.syncBase = base ?? JSON.stringify(this._data());
+  }
+
+  private hasLocalData(): boolean {
+    try {
+      return Array.isArray(JSON.parse(localStorage.getItem(LS_DATA) ?? 'null')?.categories);
+    } catch {
+      return false;
+    }
+  }
+
+  private isEmpty(data: DictData): boolean {
+    return data.categories.every((c) => !c.children?.length);
+  }
+
+  private watchConnection(): void {
+    addEventListener('online', () => {
+      this.online.set(true);
+      this.retryDelay = RETRY_MIN_MS;
+      this.requestFreshSync();
+    });
+    addEventListener('offline', () => this.online.set(false));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.pending) void this.sync();
+    });
+    // نافذة أخرى على نفس الجهاز (المتصفح بجانب البرنامج المثبّت) عدّلت البيانات
+    addEventListener('storage', (e) => {
+      if (e.key === LS_DATA || e.key === LS_SYNC_BASE) this.adoptFromOtherWindow();
+    });
+  }
+
+  private adoptFromOtherWindow(): void {
+    if (!this.hasLocalData()) return;
+    const data = this.loadData();
+    if (canonical(data) !== canonical(this._data())) {
+      this._data.set(data);
+      this.revision++;
+    }
+    this.restoreSyncState();
+    this.remote = undefined;
+    if (!this.pending) this.syncFailed.set(false);
+  }
+
+  /** زر «إعادة المحاولة» في الواجهة */
+  retrySync(): void {
+    this.retryDelay = RETRY_MIN_MS;
+    this.requestFreshSync();
+  }
+
+  private requestFreshSync(): void {
+    this.readAgain = true;
+    void this.sync();
+  }
+
+  /**
+   * نقطة المزامنة الوحيدة: تقرأ نسخة السيرفر عند الحاجة، تدمج التعديلات
+   * المحلية المعلّقة معها، ثم ترفع الناتج. لا تعمل منها نسختان معاً.
+   */
+  private async sync(): Promise<void> {
+    if (this.syncing()) {
+      this.syncAgain = true;
+      return;
+    }
+    this.syncing.set(true);
+    clearTimeout(this.retryTimer);
+    const wasFailing = this.syncFailed();
+    let conflicts = 0;
+    let done = false;
+    try {
+      for (let round = 0; round < MAX_SYNC_ROUNDS && !done; round++) {
+        this.syncAgain = false;
+        if (this.readAgain) {
+          this.readAgain = false;
+          this.remote = undefined;
+        }
+        const step = await this.syncOnce();
+        if (step === null) break;
+        conflicts += step;
+        done = !this.pending && !this.syncAgain;
+      }
+    } catch (err) {
+      console.warn('تعذّرت المزامنة:', err);
+    } finally {
+      this.syncing.set(false);
+    }
+
+    this.syncFailed.set(this.pending);
+    if (this.pending) {
+      this.retryTimer = setTimeout(() => void this.sync(), this.retryDelay);
+      this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX_MS);
+      return;
+    }
+    this.retryDelay = RETRY_MIN_MS;
+    if (conflicts) {
+      this.toast.show(`تمت المزامنة — ${conflicts} تعارض، واحتفظنا بالنسختين`);
+    } else if (wasFailing) {
+      this.toast.show('تم رفع تعديلاتك ✓');
+    }
+  }
+
+  /** جولة واحدة — تعيد عدد التعارضات، أو null إن فشل الاتصال */
+  private async syncOnce(): Promise<number | null> {
+    if (this.remote === undefined) {
+      const { snapshot, error } = await this.supabase.loadData();
+      if (error) {
+        console.warn('تعذّرت مزامنة Supabase:', error);
+        return null;
+      }
+      if (!this.pending) {
+        this.applyRemote(snapshot);
+        return 0;
+      }
+      this.remote = snapshot;
+    }
+    if (!this.pending) return 0;
+
+    const remote = this.remote;
+    const revision = this.revision;
+    const local = JSON.stringify(this._data());
+    let merged = JSON.parse(local) as DictData;
+    let conflicts = 0;
+
+    if (Array.isArray(remote?.data?.categories)) {
+      const theirs = this.upgrade(remote.data);
+      const base = this.syncBase ? this.upgrade(JSON.parse(this.syncBase)) : null;
+      if (!base || canonical(theirs) !== canonical(base)) {
+        ({ data: merged, conflicts } = mergeForSync(base, merged, theirs));
+      }
+      // حاجز أخير: نسخة فارغة لا تحل أبداً محل قاموس فيه محتوى
+      if (this.isEmpty(merged) && !this.isEmpty(theirs)) {
+        this.pending = false;
+        this.applyRemote(remote);
+        this.toast.show('استعدنا القاموس من السحابة — لا تُرفع نسخة فارغة فوقه');
+        return 0;
+      }
+    } else if (remote?.data && Object.keys(remote.data).length) {
+      console.warn('نسخة السيرفر غير مفهومة — لن نكتب فوقها');
+      return null;
+    }
+
+    if (!remote || canonical(merged) !== canonical(remote.data)) {
+      const result = await this.supabase.saveData(merged, remote);
+      if (result.status === 'failed') {
+        console.warn('تعذّر الحفظ البعيد:', result.error);
+        this.remote = undefined;
+        return null;
+      }
+      if (result.status === 'conflict') {
+        this.remote = undefined;
+        return 0;
+      }
+      this.remote = result.snapshot;
+      if (result.snapshot.stamp) this.ownStamps.add(Date.parse(result.snapshot.stamp));
+    }
+
+    this.syncBase = JSON.stringify(merged);
+    if (revision === this.revision) {
+      this.pending = false;
+      if (this.syncBase !== local) this._data.set(deepClone(merged));
+    } else {
+      // كتب المستخدم أثناء الرفع: نضع تعديله الجديد فوق النتيجة، وترفعه الجولة التالية
+      this.pending = true;
+      this._data.set(deepClone(mergeForSync(JSON.parse(local), this._data(), merged).data));
+    }
+    this.storeLocally();
+    return conflicts;
+  }
+
+  /** يعرض نسخة السيرفر كما هي — يُستدعى فقط حين لا توجد تعديلات معلّقة */
+  private applyRemote(snapshot: RemoteSnapshot | null): void {
+    this.remote = snapshot;
+    if (!Array.isArray(snapshot?.data?.categories)) return;
+    const next = this.upgrade(snapshot.data);
+    this.syncBase = JSON.stringify(next);
+    if (canonical(next) !== canonical(this._data())) {
+      this._data.set(deepClone(next));
+      this.revision++;
+    }
+    // البيانات البعيدة كانت أقدم → ارفع النسخة المُرحَّلة حتى لا يتكرر الترحيل
+    if (next !== snapshot.data) this.pending = true;
+    this.storeLocally();
+  }
+
+  private upgrade(data: DictData): DictData {
+    return (data.version ?? 0) < DATA_VERSION ? migrateToLatest(data) : data;
+  }
+
+  /** يثبّت الحالة على الجهاز. الأساس يُكتب أولاً كي لا يُقرأ تعديل معلّق كأنه مرفوع */
+  private storeLocally(): void {
+    try {
+      if (this.pending) this.storeSyncBase();
+      localStorage.setItem(LS_DATA, JSON.stringify(this._data()));
+      if (!this.pending) localStorage.removeItem(LS_SYNC_BASE);
+    } catch {
+      /* الكاش المحلي ليس حرجاً هنا — النسخة نفسها على السيرفر أو في الذاكرة */
+    }
+  }
+
+  private storeSyncBase(): void {
+    try {
+      localStorage.setItem(LS_SYNC_BASE, this.syncBase);
+    } catch {
+      // لا مساحة للأساس: علامة فارغة تكفي، والدمج بدون أساس لا يحذف شيئاً
+      localStorage.setItem(LS_SYNC_BASE, '');
+    }
   }
 
   // ---------- التخزين ----------
@@ -173,45 +420,17 @@ export class DictionaryStore {
   /** يُستدعى بعد كل تعديل على الشجرة */
   private persist(): void {
     this._data.update((d) => ({ ...d, updatedAt: new Date().toISOString().slice(0, 10) }));
+    this.revision++;
     try {
+      if (!this.pending) {
+        this.pending = true;
+        this.storeSyncBase();
+      }
       localStorage.setItem(LS_DATA, JSON.stringify(this._data()));
     } catch {
       throw new Error('تعذّر الحفظ المحلي — المساحة ممتلئة');
     }
-    // لا تعيد الحفظ في Supabase إن كان هذا التحديث قادماً من هناك أصلاً
-    if (!this.applyingRemoteUpdate) this.persistToSupabase();
-  }
-
-  /** احفظ البيانات في Supabase بدون انتظار */
-  private persistToSupabase(): void {
-    this.supabase.saveData(this._data()).catch((err) => {
-      console.warn('تعذّر الحفظ البعيد:', err);
-    });
-  }
-
-  /** حمّل البيانات من Supabase عند بدء التطبيق */
-  private async syncFromSupabase(): Promise<void> {
-    const { data, error } = await this.supabase.loadData();
-    if (error) {
-      console.warn('تعذّرت مزامنة Supabase:', error);
-      return;
-    }
-    if (!data || !Array.isArray(data?.categories)) return;
-
-    const needsMigration = (data.version ?? 0) < DATA_VERSION;
-    const next = needsMigration ? migrateToLatest(data) : data;
-    this._data.set(next);
-
-    // البيانات البعيدة كانت أقدم → ثبّت النتيجة محلياً وبعيداً حتى لا يتكرر
-    // الترحيل في كل تحميل، وحتى تصل النسخة الجديدة لبقية الأجهزة.
-    if (needsMigration) {
-      try {
-        localStorage.setItem(LS_DATA, JSON.stringify(next));
-      } catch {
-        /* الكاش المحلي ليس حرجاً */
-      }
-      this.persistToSupabase();
-    }
+    void this.sync();
   }
 
   private persistUi(): void {

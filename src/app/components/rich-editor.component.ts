@@ -12,9 +12,11 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DictionaryStore } from '../core/dictionary.store';
+import { DiagramLoadError, DiagramService } from '../core/diagram.service';
+import { DIAGRAM_TEMPLATES } from '../core/diagram-templates';
 import { clearCodePaint, indent, paintCode } from '../core/code-editing.util';
 import { CODE_LANGS } from '../core/highlight.util';
-import { setPlainEditable } from '../core/editable.util';
+import { editableText, setPlainEditable } from '../core/editable.util';
 import { sanitizeHtml } from '../core/sanitize.util';
 import { ARROW_CHARS, TEXT_SIZE_TOKENS, escapeHtml, formatDefinition, htmlToMarkup } from '../core/text.util';
 import {
@@ -124,12 +126,14 @@ import {
     <div #editorEl class="rich-editor inp" contenteditable="true" spellcheck="false"
          (paste)="onPaste($event)" (keydown)="onKeydown($event)" (click)="onEditorClick($event)"
          (mousedown)="onEditorMousedown($event)"
-         (input)="schedulePaint()" (change)="schedulePaint()"></div>
+         (input)="onEditorInput($event)" (change)="onEditorChange($event)"></div>
     </div>
   `,
 })
 export class RichEditorComponent {
   private readonly store = inject(DictionaryStore);
+  private readonly diagrams = inject(DiagramService);
+  private readonly previewTimers = new Map<HTMLElement, number>();
 
   /** أي قيمة جديدة (مرجعياً) تُعيد بناء محتوى المحرر من الصفر — تُستخدم عند فتح نافذة تعديل جديدة */
   readonly resetKey = input<unknown>(null);
@@ -176,6 +180,7 @@ export class RichEditorComponent {
       this.disposeCanvases();
       cancelAnimationFrame(this.paintFrame);
       clearCodePaint();
+      this.previewTimers.forEach((t) => clearTimeout(t));
     });
   }
 
@@ -283,8 +288,79 @@ export class RichEditorComponent {
     head.className = 'block-head';
     const name = document.createElement('span');
     name.textContent = 'مخطط';
-    head.append(name, this.deleteButton());
+
+    const templates = document.createElement('select');
+    templates.className = 'diagram-template';
+    templates.setAttribute('aria-label', 'قوالب المخطط');
+    templates.add(new Option('قوالب…', ''));
+    DIAGRAM_TEMPLATES.forEach((t, i) => templates.add(new Option(t.label, String(i))));
+
+    head.append(name, templates, this.deleteButton());
     figure.prepend(head);
+
+    const preview = document.createElement('div');
+    preview.className = 'diagram-preview';
+    preview.innerHTML = '<p class="diagram-error" role="status" hidden></p><div class="diagram-canvas"></div>';
+    figure.append(preview);
+    this.schedulePreview(figure, 0);
+  }
+
+  // ---------- معاينة المخطط أثناء الكتابة ----------
+
+  protected onEditorInput(e: Event): void {
+    this.schedulePaint();
+    const figure = (e.target as HTMLElement).closest?.<HTMLElement>('.mermaid-figure');
+    if (figure) this.schedulePreview(figure);
+  }
+
+  protected onEditorChange(e: Event): void {
+    this.schedulePaint();
+    const select = e.target as HTMLSelectElement;
+    if (!select.classList.contains('diagram-template')) return;
+    const template = DIAGRAM_TEMPLATES[Number(select.value)];
+    const figure = select.closest<HTMLElement>('.mermaid-figure');
+    const src = figure?.querySelector<HTMLElement>('.mermaid-src');
+    if (select.value && template && figure && src) {
+      // insertText حتى يُرجع Ctrl+Z ما كان مكتوباً قبل القالب
+      src.focus();
+      window.getSelection()?.selectAllChildren(src);
+      document.execCommand('insertText', false, template.code);
+      this.schedulePreview(figure, 0);
+    }
+    select.value = '';
+  }
+
+  private schedulePreview(figure: HTMLElement, delay = 500): void {
+    clearTimeout(this.previewTimers.get(figure));
+    this.previewTimers.set(figure, window.setTimeout(() => void this.renderPreview(figure), delay));
+  }
+
+  private async renderPreview(figure: HTMLElement): Promise<void> {
+    const src = figure.querySelector<HTMLElement>('.mermaid-src');
+    const error = figure.querySelector<HTMLElement>('.diagram-error');
+    const canvas = figure.querySelector<HTMLElement>('.diagram-canvas');
+    if (!src || !error || !canvas) return;
+
+    const code = editableText(src);
+    if (!code.trim()) {
+      canvas.innerHTML = '';
+      error.hidden = true;
+      return;
+    }
+    try {
+      const svg = await this.diagrams.toSvg(code);
+      if (editableText(src) !== code) return; // تغيّر النص أثناء الرسم
+      canvas.innerHTML = svg;
+      error.hidden = true;
+    } catch (e) {
+      if (editableText(src) !== code) return;
+      // آخر رسمة صحيحة تبقى ظاهرة تحت رسالة الخطأ
+      const line = /line (\d+)/i.exec(String((e as Error)?.message ?? ''))?.[1];
+      error.textContent = e instanceof DiagramLoadError
+        ? e.message
+        : 'خطأ في صياغة المخطط' + (line ? ' عند السطر ' + line : '') + '. راجع الأسهم والأقواس.';
+      error.hidden = false;
+    }
   }
 
   protected onEditorMousedown(e: MouseEvent): void {

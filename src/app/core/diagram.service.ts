@@ -7,6 +7,8 @@ const MERMAID_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/mermaid/10.9.1/merma
  * صفحة بلا مخططات لا تُحمّل هذه المكتبة إطلاقاً (AC-5.1). فشل الشبكة أو خطأ صياغة
  * يتدهوران برشاقة إلى إبقاء النص الخام ظاهراً بدل انهيار الصفحة (AC-5.2).
  */
+export class DiagramLoadError extends Error {}
+
 @Injectable({ providedIn: 'root' })
 export class DiagramService {
   private loader: Promise<void> | null = null;
@@ -39,10 +41,25 @@ export class DiagramService {
           reject(e as Error);
         }
       };
-      s.onerror = () => reject(new Error('تعذّر تحميل مكتبة المخططات'));
+      s.onerror = () => {
+        // نسمح بإعادة المحاولة بعد رجوع الإنترنت
+        this.loader = null;
+        s.remove();
+        reject(new DiagramLoadError('تعذّر تحميل مكتبة المخططات، تأكد من الإنترنت'));
+      };
       document.head.appendChild(s);
     });
     return this.loader;
+  }
+
+  /** نص المخطط → SVG. يفحص الصياغة أولاً حتى لا تترك المكتبة رسمة خطأ في الصفحة */
+  async toSvg(src: string): Promise<string> {
+    await this.load();
+    const mermaid = (window as any).mermaid;
+    await mermaid.parse(src);
+    const id = 'mmd-' + this.seq++ + '-' + Date.now().toString(36);
+    const { svg } = await mermaid.render(id, src);
+    return svg;
   }
 
   /** يرسم مخططاً واحداً بداخل عنصر <figure data-mermaid="..."> — آمن الاستدعاء المتكرر */
@@ -53,10 +70,7 @@ export class DiagramService {
 
     figure.classList.add('rendering');
     try {
-      await this.load();
-      const id = 'mmd-' + this.seq++ + '-' + Date.now().toString(36);
-      const { svg } = await (window as any).mermaid.render(id, src);
-      figure.innerHTML = svg;
+      figure.innerHTML = await this.toSvg(src);
       figure.classList.add('rendered');
     } catch {
       // تدهور رشيق — النص الخام (.mermaid-src) يبقى ظاهراً داخل figure كما وُلِّد أصلاً

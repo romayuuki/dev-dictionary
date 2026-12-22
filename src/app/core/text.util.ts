@@ -420,11 +420,22 @@ export function htmlToMarkup(root: HTMLElement): string {
     return inline(el);
   };
 
-  const topLevel = Array.from(root.children) as HTMLElement[];
-  if (!topLevel.length) {
-    return childrenInline(root).replace(/\n{3,}/g, '\n\n').trim();
+  // نمرّ على كل العقد لا العناصر فقط: النص الملصوق أو المُدرَج قد يقع مباشرة في جذر المحرر
+  const parts: string[] = [];
+  let loose = '';
+  const flushLoose = () => {
+    if (loose.trim()) parts.push(loose.trim());
+    loose = '';
+  };
+  for (const node of Array.from(root.childNodes)) {
+    if (node.nodeType === Node.ELEMENT_NODE && /^(P|DIV|UL|OL|FIGURE|PRE|TABLE)$/.test((node as HTMLElement).tagName)) {
+      flushLoose();
+      const text = block(node as HTMLElement);
+      if (text.trim()) parts.push(text);
+    } else {
+      loose += inline(node);
+    }
   }
-
-  const parts = topLevel.map((el) => block(el)).filter((t) => t.trim());
+  flushLoose();
   return parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
 }

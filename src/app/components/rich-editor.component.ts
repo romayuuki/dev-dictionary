@@ -141,6 +141,10 @@ export class RichEditorComponent {
   /** آخر Range فعّال داخل المحرر — يُحفَظ عند كل تغيّر تحديد حتى لا يضيع عند الضغط على أزرار شريط الأدوات */
   private savedRange: Range | null = null;
 
+  /** النص المحمَّل كما هو، وصورته بعد المرور بالمحرر — لمعرفة هل غيّر المستخدم شيئاً */
+  private loadedMarkup = '';
+  private baselineMarkup = '';
+
   /** دوال تنظيف مستمعي كل لوحة رسم تفاعلية حالية — تُستدعى عند إعادة الهيدرات أو تدمير المكوّن */
   private canvasDisposers: (() => void)[] = [];
 
@@ -176,6 +180,8 @@ export class RichEditorComponent {
     el.innerHTML = formatDefinition(markup) || '<p><br></p>';
     this.normalizeForEditing(el);
     this.savedRange = null;
+    this.loadedMarkup = markup;
+    this.baselineMarkup = htmlToMarkup(el);
   }
 
   /** يحوّل كتل الكود والمخططات المعروضة (للقراءة) إلى صيغتها القابلة للتحرير المباشر */
@@ -213,7 +219,9 @@ export class RichEditorComponent {
 
   /** يُقرأ من الأب (node-editor) عند الحفظ — نقطة السحب الوحيدة لتحويل DOM إلى نصّ مُعلَّم */
   getMarkup(): string {
-    return htmlToMarkup(this.editorEl().nativeElement);
+    const current = htmlToMarkup(this.editorEl().nativeElement);
+    // بلا أي تغيير: نُعيد النص الأصلي حرفياً، فلا يُعاد تنسيقه عند الحفظ
+    return current === this.baselineMarkup ? this.loadedMarkup : current;
   }
 
   /** يُعيد بناء محتوى المحرر بالكامل من نصّ مُعلَّم جديد — تُستخدم بعد عملية تُعدّل def خارجياً (مثل تقسيم إلى عقد) */

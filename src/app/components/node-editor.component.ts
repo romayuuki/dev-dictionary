@@ -188,9 +188,9 @@ export class NodeEditorComponent {
 
   private loadedFor: EditorRequest | null = null;
 
-  constructor() {
-    // نملأ الحقول عند أول عرض للطلب الحالي
-    queueMicrotask(() => this.hydrate());
+  /** نملأ الحقول قبل أول رسم للقالب، حتى يستلم المحرر المرئي التعريف لا قيمة فارغة */
+  ngOnInit(): void {
+    this.hydrate();
   }
 
   private hydrate(): void {

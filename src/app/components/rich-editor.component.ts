@@ -12,6 +12,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DictionaryStore } from '../core/dictionary.store';
+import { setPlainEditable } from '../core/editable.util';
 import { sanitizeHtml } from '../core/sanitize.util';
 import { ARROW_CHARS, TEXT_SIZE_TOKENS, escapeHtml, formatDefinition, htmlToMarkup } from '../core/text.util';
 import {
@@ -38,6 +39,7 @@ import {
   imports: [CommonModule, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <div class="re" [class.full]="full()">
     <div class="fmt-toolbar">
       <span class="fmt-group" title="تنسيق النص">
         <button type="button" class="btn sm ghost" (mousedown)="keepFocus($event)" (click)="wrapTag('strong')">B</button>
@@ -97,6 +99,11 @@ import {
       <button type="button" class="btn sm ghost" (mousedown)="keepFocus($event)" (click)="insertCanvas()">
         🖼 لوحة رسم
       </button>
+
+      <button type="button" class="btn sm ghost re-full-btn" (mousedown)="keepFocus($event)" (click)="toggleFull()"
+              [attr.aria-pressed]="full()">
+        {{ full() ? '🗗 تصغير' : '⛶ تكبير' }}
+      </button>
     </div>
 
     @if (linkPickerOpen()) {
@@ -113,7 +120,9 @@ import {
     }
 
     <div #editorEl class="rich-editor inp" contenteditable="true" spellcheck="false"
-         (paste)="onPaste($event)" (keydown)="onKeydown($event)"></div>
+         (paste)="onPaste($event)" (keydown)="onKeydown($event)" (click)="onEditorClick($event)"
+         (mousedown)="onEditorMousedown($event)"></div>
+    </div>
   `,
 })
 export class RichEditorComponent {
@@ -136,6 +145,7 @@ export class RichEditorComponent {
   protected readonly arrows = ARROW_CHARS;
   protected readonly arrowMenuOpen = signal(false);
   protected readonly linkPickerOpen = signal(false);
+  protected readonly full = signal(false);
   protected linkQuery = '';
 
   /** آخر Range فعّال داخل المحرر — يُحفَظ عند كل تغيّر تحديد حتى لا يضيع عند الضغط على أزرار شريط الأدوات */
@@ -156,8 +166,10 @@ export class RichEditorComponent {
     });
 
     document.addEventListener('selectionchange', this.onSelectionChange);
+    document.addEventListener('keydown', this.onEscape, true);
     inject(DestroyRef).onDestroy(() => {
       document.removeEventListener('selectionchange', this.onSelectionChange);
+      document.removeEventListener('keydown', this.onEscape, true);
       this.disposeCanvases();
     });
   }
@@ -192,19 +204,79 @@ export class RichEditorComponent {
       el.contentEditable = 'false';
       el.innerHTML =
         '<div class="code-block-h"><span class="lang-tag" contenteditable="true">' + escapeHtml(lang) + '</span></div>' +
-        '<pre><code contenteditable="true">' + escapeHtml(codeText) + '</code></pre>';
+        '<pre><code>' + escapeHtml(codeText) + '</code></pre>';
+      setPlainEditable(el.querySelector('code')!);
     });
     (Array.from(container.querySelectorAll('.mermaid-figure')) as HTMLElement[]).forEach((el) => {
       const codeText = el.querySelector('.mermaid-src')?.textContent ?? el.getAttribute('data-mermaid') ?? '';
       el.contentEditable = 'false';
       el.removeAttribute('data-mermaid');
-      el.innerHTML = '<pre class="mermaid-src" contenteditable="true">' + escapeHtml(codeText) + '</pre>';
+      el.innerHTML = '<pre class="mermaid-src">' + escapeHtml(codeText) + '</pre>';
+      setPlainEditable(el.querySelector('pre')!);
     });
     (Array.from(container.querySelectorAll('.canvas-figure')) as HTMLElement[]).forEach((el) => {
       const json = el.getAttribute('data-canvas') ?? '';
       this.mountCanvas(el, parseCanvasModel(json) ?? emptyCanvasModel());
     });
+    container.querySelectorAll<HTMLElement>('.code-block-h').forEach((h) => h.appendChild(this.deleteButton()));
+    container.querySelectorAll<HTMLElement>('.mermaid-figure').forEach((el) => this.addMermaidHeader(el));
   }
+
+  // ---------- حذف كتلة (كود / مخطط / لوحة) ----------
+
+  private deleteButton(): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn sm ghost block-del';
+    btn.contentEditable = 'false';
+    btn.textContent = '🗑 حذف';
+    return btn;
+  }
+
+  private addMermaidHeader(figure: HTMLElement): void {
+    const head = document.createElement('div');
+    head.className = 'block-head';
+    const name = document.createElement('span');
+    name.textContent = 'مخطط';
+    head.append(name, this.deleteButton());
+    figure.prepend(head);
+  }
+
+  protected onEditorMousedown(e: MouseEvent): void {
+    if ((e.target as HTMLElement).closest('.block-del')) e.preventDefault();
+  }
+
+  /** ضغطتان: الأولى تطلب التأكيد والثانية تحذف — لا حذف بالخطأ */
+  protected onEditorClick(e: MouseEvent): void {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.block-del');
+    if (!btn) return;
+    if (!btn.classList.contains('danger')) {
+      btn.classList.add('danger');
+      btn.textContent = 'تأكيد الحذف؟';
+      setTimeout(() => {
+        btn.classList.remove('danger');
+        btn.textContent = '🗑 حذف';
+      }, 3000);
+      return;
+    }
+    btn.closest('.code-block, .mermaid-figure, .canvas-figure')?.remove();
+    const el = this.editorEl().nativeElement;
+    if (!el.firstElementChild) el.insertAdjacentHTML('beforeend', '<p><br></p>');
+  }
+
+  // ---------- تكبير مساحة الكتابة ----------
+
+  protected toggleFull(): void {
+    this.full.update((v) => !v);
+    this.focusEditor();
+  }
+
+  /** Esc يُصغّر أولاً بدل أن يغلق نافذة التعديل ويضيع ما كُتب */
+  private readonly onEscape = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || !this.full()) return;
+    e.stopPropagation();
+    this.full.set(false);
+  };
 
   /** يبني لوحة الرسم التفاعلية داخل figure معطى، ويُبقي data-canvas متزامناً مع كل تعديل */
   private mountCanvas(figure: HTMLElement, model: CanvasModel): void {
@@ -215,6 +287,7 @@ export class RichEditorComponent {
       figure.setAttribute('data-canvas', serializeCanvasModel(next));
     });
     this.canvasDisposers.push(dispose);
+    figure.querySelector('.canvas-toolbar')?.appendChild(this.deleteButton());
   }
 
   /** يُقرأ من الأب (node-editor) عند الحفظ — نقطة السحب الوحيدة لتحويل DOM إلى نصّ مُعلَّم */
@@ -261,6 +334,20 @@ export class RichEditorComponent {
     const range = document.createRange();
     range.selectNodeContents(el);
     range.collapse(false);
+    return range;
+  }
+
+  /** موضع إدراج كتلة: لو المؤشر داخل كتلة أخرى توضع الجديدة بعدها لا داخلها (وإلا تضيع عند الحفظ) */
+  private blockInsertRange(): Range {
+    const range = this.currentRangeOrEnd();
+    const node = range.startContainer;
+    const host = (node instanceof Element ? node : node.parentElement)?.closest(
+      '.code-block, .mermaid-figure, .canvas-figure',
+    );
+    if (host && this.isInsideEditor(host)) {
+      range.setStartAfter(host);
+      range.collapse(true);
+    }
     return range;
   }
 
@@ -372,13 +459,15 @@ export class RichEditorComponent {
   // ---------- كتلة كود ----------
 
   protected insertCodeBlock(): void {
-    const range = this.currentRangeOrEnd();
+    const range = this.blockInsertRange();
     const wrapper = document.createElement('div');
     wrapper.className = 'code-block';
     wrapper.contentEditable = 'false';
     wrapper.innerHTML =
       '<div class="code-block-h"><span class="lang-tag" contenteditable="true">js</span></div>' +
-      '<pre><code contenteditable="true">// اكتب الكود هنا</code></pre>';
+      '<pre><code>// اكتب الكود هنا</code></pre>';
+    setPlainEditable(wrapper.querySelector('code')!);
+    wrapper.querySelector('.code-block-h')!.appendChild(this.deleteButton());
 
     range.deleteContents();
     range.insertNode(wrapper);
@@ -398,11 +487,13 @@ export class RichEditorComponent {
   // ---------- مخطط Mermaid ----------
 
   protected insertMermaid(): void {
-    const range = this.currentRangeOrEnd();
+    const range = this.blockInsertRange();
     const figure = document.createElement('figure');
     figure.className = 'mermaid-figure';
     figure.contentEditable = 'false';
-    figure.innerHTML = '<pre class="mermaid-src" contenteditable="true">graph TD\n  A[البداية] --&gt; B[النهاية]</pre>';
+    figure.innerHTML = '<pre class="mermaid-src">graph TD\n  A[البداية] --&gt; B[النهاية]</pre>';
+    setPlainEditable(figure.querySelector('pre')!);
+    this.addMermaidHeader(figure);
 
     range.deleteContents();
     range.insertNode(figure);
@@ -422,7 +513,7 @@ export class RichEditorComponent {
   // ---------- لوحة رسم تفاعلية (أشكال + أسهم + ألوان) ----------
 
   protected insertCanvas(): void {
-    const range = this.currentRangeOrEnd();
+    const range = this.blockInsertRange();
     const figure = document.createElement('figure');
     figure.className = 'canvas-figure';
 
@@ -477,6 +568,8 @@ export class RichEditorComponent {
 
   /** يمنع لصق HTML خام من Word/الويب — يُنقّى بقائمة سماح مغلقة أولاً (NFR-5) */
   protected onPaste(e: ClipboardEvent): void {
+    // داخل الكود/المخطط/أشكال اللوحة اللصق نص خام يتكفّل به المتصفح
+    if ((e.target as HTMLElement).closest?.('.code-block, .mermaid-figure, .canvas-figure')) return;
     e.preventDefault();
     const html = e.clipboardData?.getData('text/html');
     const range = this.currentRangeOrEnd();
@@ -495,6 +588,8 @@ export class RichEditorComponent {
   }
 
   protected onKeydown(e: KeyboardEvent): void {
+    // اسم اللغة سطر واحد
+    if (e.key === 'Enter' && (e.target as HTMLElement).classList?.contains('lang-tag')) e.preventDefault();
     if (!(e.ctrlKey || e.metaKey)) return;
     if (e.key.toLowerCase() === 'b') {
       e.preventDefault();

@@ -4,6 +4,7 @@
  */
 
 import { parseCanvasModel, renderCanvasSvg } from './canvas-block.util';
+import { editableText } from './editable.util';
 
 export const escapeHtml = (s: unknown): string =>
   String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -284,7 +285,7 @@ export function formatDefinition(text: string): string {
 
   // 1) استخراج كتل الكود أولاً (قد تحوي أسطراً فارغة تتعارض مع تقسيم الفقرات لاحقاً)
   const codeBlocks: string[] = [];
-  const withTokens = String(text).replace(/```(\w*)\n?([\s\S]*?)```/g, (_m, lang: string, code: string) => {
+  const withTokens = String(text).replace(/```([\w+#.-]*)[ \t]*\n?([\s\S]*?)```/g, (_m, lang: string, code: string) => {
     const idx = codeBlocks.length;
     codeBlocks.push(renderCodeBlock(lang, code));
     return '\n\n' + codeToken(idx) + '\n\n';
@@ -297,6 +298,7 @@ export function formatDefinition(text: string): string {
 
   const blocks = withTokens.split(/\n{2,}/).map((block) => {
     const trimmedBlock = block.trim();
+    if (!trimmedBlock) return '';
     const tokenMatch = trimmedBlock.match(CODE_TOKEN_RE);
     if (tokenMatch) return codeBlocks[+tokenMatch[1]] ?? '';
 
@@ -367,6 +369,8 @@ export function htmlToMarkup(root: HTMLElement): string {
     const tag = el.tagName;
     const childText = () => Array.from(el.childNodes).map(inline).join('');
 
+    // كتلة أُدرجت وسط فقرة: تبقى كتلة مستقلة ولا تتحول لنص عادي
+    if (el.matches('.code-block, .mermaid-figure, .canvas-figure')) return '\n\n' + block(el) + '\n\n';
     if (tag === 'BR') return '\n';
     if (tag === 'STRONG' || tag === 'B') return '**' + childText() + '**';
     if (tag === 'EM' || tag === 'I') return '*' + childText() + '*';
@@ -396,13 +400,14 @@ export function htmlToMarkup(root: HTMLElement): string {
     const tag = el.tagName;
 
     if (tag === 'DIV' && el.classList.contains('code-block')) {
-      const lang = el.querySelector('.lang-tag')?.textContent?.trim() || el.getAttribute('data-lang') || '';
-      const code = el.querySelector('code')?.textContent ?? '';
-      return '```' + lang + '\n' + code.replace(/\n$/, '') + '\n```';
+      const lang = (el.querySelector('.lang-tag')?.textContent || el.getAttribute('data-lang') || '')
+        .replace(/[^\w+#.-]/g, '');
+      const codeEl = el.querySelector('code');
+      return '```' + lang + '\n' + (codeEl ? editableText(codeEl) : '') + '\n```';
     }
     if (tag === 'FIGURE' && el.classList.contains('mermaid-figure')) {
-      const code = el.querySelector('.mermaid-src')?.textContent ?? '';
-      return '```mermaid\n' + code.replace(/\n$/, '') + '\n```';
+      const src = el.querySelector('.mermaid-src');
+      return '```mermaid\n' + (src ? editableText(src) : '') + '\n```';
     }
     if (tag === 'FIGURE' && el.classList.contains('canvas-figure')) {
       const json = el.getAttribute('data-canvas') ?? '';
@@ -440,5 +445,11 @@ export function htmlToMarkup(root: HTMLElement): string {
     }
   }
   flushLoose();
-  return parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  // ضغط الأسطر الفارغة خارج كتل الكود فقط
+  return parts
+    .join('\n\n')
+    .split(/(```[\s\S]*?```)/)
+    .map((s, i) => (i % 2 ? s : s.replace(/\n{3,}/g, '\n\n')))
+    .join('')
+    .trim();
 }

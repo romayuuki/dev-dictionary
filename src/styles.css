@@ -395,6 +395,22 @@ textarea.code-inp{font-family:var(--mono);font-size:12.8px;direction:ltr;text-al
 .rich-editor .mermaid-figure{margin:10px 0}
 .rich-editor .mermaid-src{outline:none;cursor:text;min-height:40px}
 
+/* حذف كتلة + تكبير مساحة الكتابة */
+.block-head{display:flex;align-items:center;gap:8px;padding:6px 11px;font-size:11.5px;color:var(--fg-3)}
+.block-head span{flex:1}
+.block-del{margin-inline-start:auto;flex:none;font-size:12px;min-height:32px}
+.rich-editor .code-block-h .block-del{text-transform:none;letter-spacing:0}
+.re.full{
+  position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;gap:8px;background:var(--bg-2);
+  padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))
+}
+.re.full .fmt-toolbar{margin-top:0}
+.re.full .rich-editor{flex:1;min-height:0;max-height:none}
+.re.full .rich-editor>*{flex:none}
+.re.full .canvas-svg-editable{height:60vh;max-height:none}
+.re.full .link-picker{top:auto;bottom:12px;inset-inline:12px}
+.re-full-btn{margin-inline-start:auto}
+
 /* لوحة اختيار الأسهم (SPEC-003 REQ-4) */
 .arrow-picker{position:relative}
 .arrow-menu{

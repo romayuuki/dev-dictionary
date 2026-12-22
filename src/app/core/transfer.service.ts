@@ -79,7 +79,7 @@ export class TransferService {
     for (const raw of String(text).split(/\r?\n/)) {
       const line = raw.replace(/\s+$/, '');
 
-      const fence = line.match(/^```(\w*)/);
+      const fence = line.match(/^```([\w+#.-]*)/);
       if (fence) {
         if (inCode) {
           if (current() !== root) {

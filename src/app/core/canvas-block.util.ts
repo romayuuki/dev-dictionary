@@ -7,6 +7,8 @@
  * فتبقى نصّاً عادياً قابلاً للتصدير والبحث (مبدأ P4)، ويُعاد رسمها من الصفر عند العرض.
  */
 
+import { editableText, setPlainEditable } from './editable.util';
+
 export type ShapeType = 'rect' | 'ellipse' | 'triangle';
 
 export interface CanvasShape {
@@ -71,7 +73,8 @@ export function parseCanvasModel(json: string): CanvasModel | null {
 }
 
 export function serializeCanvasModel(m: CanvasModel): string {
-  return JSON.stringify(m);
+  // ``` داخل نص شكل كان سيُغلق كتلة التخزين مبكراً — نخزّنها كـ \u0060 ويقرأها JSON كما هي
+  return JSON.stringify(m).replace(/`/g, '\\u0060');
 }
 
 // ---------- هندسة بسيطة: نقطة اتصال السهم عند حافة الشكل باتجاه الشكل الآخر ----------
@@ -298,7 +301,7 @@ export function buildEditableCanvas(
       fo.setAttribute('height', String(Math.max(s.h - 12, 1)));
       const div = document.createElementNS(XHTML_NS, 'div') as HTMLDivElement;
       div.className = 'canvas-shape-text';
-      div.setAttribute('contenteditable', 'true');
+      setPlainEditable(div);
       div.setAttribute('spellcheck', 'false');
       div.style.color = s.textColor;
       div.style.fontFamily = s.mono ? 'var(--mono)' : 'inherit';
@@ -306,7 +309,7 @@ export function buildEditableCanvas(
       div.onclick = (e) => e.stopPropagation();
       div.onmousedown = (e) => e.stopPropagation();
       div.oninput = () => {
-        s.text = div.textContent ?? '';
+        s.text = editableText(div);
         emit();
       };
       fo.appendChild(div);
@@ -341,10 +344,11 @@ export function buildEditableCanvas(
   }
 
   function clientToSvgPoint(clientX: number, clientY: number): { x: number; y: number } {
-    const rect = svg.getBoundingClientRect();
-    const scaleX = model.width / rect.width;
-    const scaleY = model.height / rect.height;
-    return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+    // المصفوفة تراعي الهوامش الفارغة عند اختلاف نسبة اللوحة عن نسبة العنصر (وضع التكبير)
+    const m = svg.getScreenCTM();
+    if (!m) return { x: 0, y: 0 };
+    const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
+    return { x: p.x, y: p.y };
   }
 
   window.addEventListener(

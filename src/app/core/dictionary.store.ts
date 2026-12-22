@@ -23,6 +23,10 @@ const LS_UI = 'dev-dictionary-ui-v1';
  * تبقى بعد إغلاق البرنامج، فتُستكمل المزامنة عند الفتح التالي.
  */
 const LS_SYNC_BASE = 'dev-dictionary-v1-sync-base';
+/** علامة أن الأساس أعلاه موثوق على هذا الجهاز — غيابها يعني بيانات من نسخة أقدم من المزامنة الآمنة */
+const LS_SYNC_READY = 'dev-dictionary-v1-sync-ready';
+/** نسخة خام من بيانات الجهاز قبل أول مزامنة آمنة — لا يُكتب فوقها أبداً */
+const LS_BACKUP_PRE_SYNC = 'dev-dictionary-v1-backup-pre-sync';
 /** إعادة محاولة الرفع بعد فشل: تبدأ قصيرة ثم تتباعد */
 const RETRY_MIN_MS = 15_000;
 const RETRY_MAX_MS = 5 * 60_000;
@@ -108,6 +112,7 @@ export class DictionaryStore {
   constructor() {
     this._open.set(new Set(this._ui().open));
     this.applyTheme();
+    this.adoptLegacyData();
     this.restoreSyncState();
     this.watchConnection();
     // عند غياب بيانات محلية: احمّل البذرة من assets قبل محاولة Supabase
@@ -152,6 +157,28 @@ export class DictionaryStore {
   }
 
   // ---------- المزامنة ----------
+
+  /**
+   * النسخ القديمة كانت تتجاهل فشل الرفع بصمت، فقد تكون في الجهاز بيانات لم تصل السحابة.
+   * لا نعرف ما وصل منها، لذا نبدأ بأساس فارغ: الدمج عندها يُضيف فقط ولا يحذف شيئاً.
+   */
+  private adoptLegacyData(): void {
+    if (localStorage.getItem(LS_SYNC_READY)) return;
+    try {
+      const raw = localStorage.getItem(LS_DATA);
+      if (raw && !localStorage.getItem(LS_BACKUP_PRE_SYNC)) {
+        localStorage.setItem(LS_BACKUP_PRE_SYNC, raw);
+      }
+    } catch {
+      console.warn('تعذّر حفظ نسخة احتياطية قبل أول مزامنة');
+    }
+    try {
+      if (this.hasLocalData()) localStorage.setItem(LS_SYNC_BASE, '');
+      localStorage.setItem(LS_SYNC_READY, '1');
+    } catch {
+      /* تُعاد المحاولة عند الفتح التالي */
+    }
+  }
 
   private restoreSyncState(): void {
     // بلا بيانات محلية سليمة لا معنى للتعديل المعلّق: لو قورن الأساس بشجرة فارغة

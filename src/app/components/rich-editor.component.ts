@@ -12,6 +12,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DictionaryStore } from '../core/dictionary.store';
+import { buildEditableCanvas } from '../core/canvas-editor.util';
 import { DiagramLoadError, DiagramService } from '../core/diagram.service';
 import { DIAGRAM_TEMPLATES } from '../core/diagram-templates';
 import { clearCodePaint, indent, paintCode } from '../core/code-editing.util';
@@ -21,7 +22,6 @@ import { sanitizeHtml } from '../core/sanitize.util';
 import { ARROW_CHARS, TEXT_SIZE_TOKENS, escapeHtml, formatDefinition, htmlToMarkup } from '../core/text.util';
 import {
   CanvasModel,
-  buildEditableCanvas,
   emptyCanvasModel,
   parseCanvasModel,
   serializeCanvasModel,

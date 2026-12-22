@@ -12,7 +12,7 @@ import {
 import { SupabaseService } from './supabase.service';
 // migrateToLatest تُشغّل سلسلة الترحيلات كاملة (v4→v5→v6) — لا تستدعِ ترحيلاً مفرداً
 import { migrateToLatest } from './migrations/migrate-v4-to-v5.mjs';
-import { planMerge, dedupeTree, MergeReport } from './merge.service';
+import { planMerge, dedupeTree, mergeKey, MergeReport } from './merge.service';
 
 const LS_DATA = 'dev-dictionary-v1';
 const LS_UI = 'dev-dictionary-ui-v1';
@@ -364,6 +364,50 @@ export class DictionaryStore {
       return next;
     });
     this.touch();
+  }
+
+  // ---------- النسخ (duplicate) ----------
+
+  /**
+   * ينسخ عقدة بكل ما بداخلها ويضع النسخة تحت الأصل مباشرة.
+   * كل عقدة منسوخة تأخذ id جديداً، والروابط الداخلية بين العقد المنسوخة تشير للنسخة.
+   */
+  duplicateNode(id: string): DictNode | null {
+    const loc = this.find(id);
+    if (!loc || loc.isCategory || !loc.parent) return null;
+
+    const copy = deepClone(loc.node);
+    const newIds = new Map<string, string>();
+    const all: DictNode[] = [];
+    this.walk([copy], (n) => {
+      const nextId = uid();
+      newIds.set(n.id, nextId);
+      n.id = nextId;
+      all.push(n);
+    });
+    for (const n of all) {
+      n.def = (n.def ?? '').replace(/\[\[([a-zA-Z0-9_-]+)\|/g, (m, ref: string) => {
+        const nextRef = newIds.get(ref);
+        return nextRef ? `[[${nextRef}|` : m;
+      });
+    }
+
+    const siblings = loc.parent.children;
+    copy.title = this.copyTitle(copy.title, siblings);
+    siblings.splice(siblings.indexOf(loc.node) + 1, 0, copy);
+
+    this.clearUndoSnapshot();
+    this.touch();
+    return copy;
+  }
+
+  /** عنوان مميّز بين الأشقاء — حتى لا يدمج «دمج المكرّرات» النسخة مع أصلها */
+  private copyTitle(title: string, siblings: DictNode[]): string {
+    const base = title.replace(/\s*\(نسخة(?: \d+)?\)$/, '');
+    const taken = new Set(siblings.map((s) => mergeKey(s.title)));
+    let next = `${base} (نسخة)`;
+    for (let i = 2; taken.has(mergeKey(next)); i++) next = `${base} (نسخة ${i})`;
+    return next;
   }
 
   // ---------- إعادة الترتيب (SPEC-003 §4) ----------

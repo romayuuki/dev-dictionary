@@ -454,6 +454,9 @@ textarea.code-inp{font-family:var(--mono);font-size:12.8px;direction:ltr;text-al
   kbd{display:none}
   .cat-head h1{font-size:21px}
   .kids{margin-inline-start:6px;padding-inline-start:8px}
+  .row-acts{flex-wrap:wrap;justify-content:flex-end;gap:4px 1px;opacity:1}
+  .mini{width:30px;height:36px}
+  .mini::before{inset:-4px 0}
   /* أزرار العقدة تنزل لسطر ثانٍ بدل أن تدفع الصفحة كلها خارج عرض الشاشة */
   main{width:100%}
   .node-head{flex-wrap:wrap}

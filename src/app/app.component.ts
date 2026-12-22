@@ -115,6 +115,7 @@ import { TransferDialogComponent, TransferMode } from './components/transfer-dia
                              (add)="openEditor({ nodeId: null, parentId: $event })"
                              (edit)="openEditor({ nodeId: $event })"
                              (remove)="confirmDelete($event)"
+                             (duplicate)="duplicateNode($event)"
                              (goto)="gotoNode($event)" />
             } @empty {
               <div class="empty">
@@ -215,6 +216,17 @@ export class AppComponent {
       run: () => {
         if (this.store.undoLastImport()) this.toast.show('تم التراجع');
       },
+    });
+  }
+
+  protected duplicateNode(id: string): void {
+    const copy = this.store.duplicateNode(id);
+    if (!copy) return;
+    this.store.revealNode(copy.id);
+    this.scrollToNode(copy.id);
+    this.toast.showWithAction('⧉ تم إنشاء النسخة', {
+      label: 'تراجع',
+      run: () => this.store.deleteNode(copy.id),
     });
   }
 

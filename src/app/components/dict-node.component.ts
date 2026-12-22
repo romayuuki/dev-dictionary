@@ -85,6 +85,8 @@ import { formatDefinition } from '../core/text.util';
                   (click)="add.emit(node().id); $event.stopPropagation()">＋</button>
             <button type="button" class="mini" title="تعديل" [attr.aria-label]="'تعديل ' + node().title"
                   (click)="edit.emit(node().id); $event.stopPropagation()">✎</button>
+            <button type="button" class="mini" title="نسخ بكل ما بداخله" [attr.aria-label]="'نسخ ' + node().title + ' بكل ما بداخله'"
+                  (click)="duplicate.emit(node().id); $event.stopPropagation()">⧉</button>
             <button type="button" class="mini del" title="حذف" [attr.aria-label]="'حذف ' + node().title"
                   (click)="remove.emit(node().id); $event.stopPropagation()">🗑</button>
           </span>
@@ -131,6 +133,7 @@ import { formatDefinition } from '../core/text.util';
                              (add)="add.emit($event)"
                              (edit)="edit.emit($event)"
                              (remove)="remove.emit($event)"
+                             (duplicate)="duplicate.emit($event)"
                              (goto)="goto.emit($event)" />
             }
             <button type="button" class="add-here" (click)="add.emit(node().id)">
@@ -185,6 +188,7 @@ export class DictNodeComponent {
   readonly add = output<string>();
   readonly edit = output<string>();
   readonly remove = output<string>();
+  readonly duplicate = output<string>();
   /** يُطلق عند النقر على رابط داخلي [[id|نص]] داخل التعريف */
   readonly goto = output<string>();
 

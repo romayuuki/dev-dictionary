@@ -26,7 +26,17 @@ export class SearchService {
     const normalized = norm(query);
     if (!normalized) return [];
 
-    const terms = expandSynonyms(normalized).split(' ').filter(Boolean);
+    // قراءتان للاستعلام: النطق العربي بعد تحويله لمصطلحات إنجليزية، والنصّ كما كتبه المستخدم.
+    // تُقيَّم كل قراءة على حدة وتُؤخذ الأعلى — فلا يضيع بحثٌ عربيٌّ صريح («جدول المقارنة»)
+    // بسبب تحويل صوتي تقريبي، ولا يضيع بحثٌ صوتي («اوبزيرفابل») بسبب غياب الكلمة حرفياً.
+    const readings = [expandSynonyms(normalized), normalized]
+      .map((r) => r.split(' ').filter(Boolean))
+      .filter((r) => r.length);
+    // إن تطابقت القراءتان فلا داعي لتقييم الاستعلام مرتين
+    const queries = readings[1] && readings[0].join(' ') === readings[1].join(' ')
+      ? [readings[0]]
+      : readings;
+
     const hits: SearchHit[] = [];
 
     for (const cat of this.store.categories()) {
@@ -43,24 +53,34 @@ export class SearchService {
           let score = 0;
           let where: MatchField | '' = '';
 
-          for (const term of terms) {
-            if (haystack.title.startsWith(term)) {
-              score += WEIGHTS.titlePrefix;
-              where ||= 'title';
-            } else if (haystack.title.includes(term)) {
-              score += WEIGHTS.title;
-              where ||= 'title';
-            } else if (haystack.tags.includes(term)) {
-              score += WEIGHTS.tags;
-              where ||= 'tags';
-            } else if (haystack.def.includes(term)) {
-              score += WEIGHTS.def;
-              where ||= 'def';
-            } else if (haystack.code.includes(term)) {
-              score += WEIGHTS.code;
-              where ||= 'code';
-            } else {
-              score -= MISS_PENALTY;
+          for (const terms of queries) {
+            let readingScore = 0;
+            let readingWhere: MatchField | '' = '';
+
+            for (const term of terms) {
+              if (haystack.title.startsWith(term)) {
+                readingScore += WEIGHTS.titlePrefix;
+                readingWhere ||= 'title';
+              } else if (haystack.title.includes(term)) {
+                readingScore += WEIGHTS.title;
+                readingWhere ||= 'title';
+              } else if (haystack.tags.includes(term)) {
+                readingScore += WEIGHTS.tags;
+                readingWhere ||= 'tags';
+              } else if (haystack.def.includes(term)) {
+                readingScore += WEIGHTS.def;
+                readingWhere ||= 'def';
+              } else if (haystack.code.includes(term)) {
+                readingScore += WEIGHTS.code;
+                readingWhere ||= 'code';
+              } else {
+                readingScore -= MISS_PENALTY;
+              }
+            }
+
+            if (!where || readingScore > score) {
+              score = readingScore;
+              where = readingWhere;
             }
           }
 

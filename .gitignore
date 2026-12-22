@@ -10,3 +10,7 @@ data.txt
 # مستندات داخلية — لا تُرفَع على GitHub
 /docs/
 /specs/
+
+# نسخ احتياطية وملفات أسرار — تبقى على الجهاز فقط
+dictionary-backup-*.json
+.env*

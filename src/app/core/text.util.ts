@@ -233,6 +233,8 @@ const ARROW_RE = new RegExp('[' + ARROW_CHARS.join('') + ']', 'g');
  * أي قيمة لا تُطابق تبقى نصاً عادياً بلا تنسيق، فلا خطر من إدخال CSS تعسّفي.
  */
 function inlineFormat(s: string): string {
+  // محتوى الكود المضمَّن حرفيّ: يُحجز جانباً حتى لا تُفسَّر * بداخله كعريض/مائل
+  const codes: string[] = [];
   return escapeHtml(s)
     .replace(
       /\[\[([a-zA-Z0-9_-]+)\|([^\]]+)\]\]/g,
@@ -242,9 +244,10 @@ function inlineFormat(s: string): string {
     .replace(/\{size:(sm|lg|xl)\}([\s\S]*?)\{\/size\}/g, (_m, key: string, inner: string) =>
       '<span style="font-size:' + TEXT_SIZE_TOKENS[key] + '">' + inner + '</span>',
     )
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/`([^`]+)`/g, (_m, code: string) => '\uE000' + (codes.push(code) - 1) + '\uE001')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+    .replace(/\uE000(\d+)\uE001/g, (_m, i: string) => '<code>' + codes[+i] + '</code>')
     .replace(ARROW_RE, '<span class="arrow">$&</span>');
 }
 

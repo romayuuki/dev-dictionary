@@ -454,6 +454,11 @@ textarea.code-inp{font-family:var(--mono);font-size:12.8px;direction:ltr;text-al
   kbd{display:none}
   .cat-head h1{font-size:21px}
   .kids{margin-inline-start:6px;padding-inline-start:8px}
+  /* أزرار العقدة تنزل لسطر ثانٍ بدل أن تدفع الصفحة كلها خارج عرض الشاشة */
+  main{width:100%}
+  .node-head{flex-wrap:wrap}
+  .node-title{flex-basis:60%;overflow-wrap:anywhere}
+  .node-meta{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-end}
 }
 @media print{
   header,aside,.toolbar,.row-acts,.add-here{display:none!important}
